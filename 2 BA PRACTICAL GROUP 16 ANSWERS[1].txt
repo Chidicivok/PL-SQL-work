@@ -1,0 +1,283 @@
+/*
+BUSINESS ANALYSIS PRACTICAL GROUP 16 
+
+	CCI, CHIGBU - 	223515760
+	MI, MANYAPYE - 	224098543
+	I, MASHIGO - 	224010786
+	AP, NGAMLANA - 	223419834
+	XS, SIWEYA -	221668209
+*/
+
+
+--QUESTION 1
+
+
+DECLARE
+    v_movie_id  NUMBER := 4; 
+    v_movie_title  VARCHAR2(100);
+    v_rental_count  NUMBER;
+    v_rental_rating VARCHAR2(10);
+    movie_not_found EXCEPTION;
+    v_error_code NUMBER;
+    v_error_msg VARCHAR2(200);
+
+
+BEGIN
+
+    SELECT mm_movie.MOVIE_TITLE, COUNT(mm_rental.movie_id)
+    INTO v_movie_title, v_rental_count
+    FROM mm_movie
+    JOIN mm_rental ON mm_movie.movie_id = mm_rental.movie_id
+    WHERE mm_movie.movie_id = v_movie_id
+    GROUP BY mm_movie.MOVIE_TITLE;
+
+    IF v_rental_count <= 5 THEN
+        v_rental_rating := 'Dump';
+    ELSIF v_rental_count BETWEEN 6 AND 20 THEN
+	v_rental_rating := 'Low';
+    ELSIF v_rental_count BETWEEN 21 AND 35 THEN
+        v_rental_rating := 'Mid';
+    ELSE
+        v_rental_rating := 'High';
+    END IF;
+
+    DBMS_OUTPUT.PUT_LINE('Movie Title: ' || v_movie_title);
+    DBMS_OUTPUT.PUT_LINE('Rental Count: ' || v_rental_count);
+    DBMS_OUTPUT.PUT_LINE('Rental Rating: ' || v_rental_rating);
+
+
+EXCEPTION
+
+    WHEN NO_DATA_FOUND THEN
+        DBMS_OUTPUT.PUT_LINE('Movie with ID ' || v_movie_id || ' not found.');
+
+    WHEN OTHERS THEN
+        v_error_code := SQLCODE;
+        v_error_msg := SQLERRM;
+        DBMS_OUTPUT.PUT_LINE('An error occurred: ' || v_error_code || ' - ' || v_error_msg);
+
+END;
+
+
+
+
+
+--QUESTION 2
+
+ALTER TABLE MM_MOVIE 
+ADD (STK_FLAG VARCHAR2(1));
+
+DECLARE 
+	v_total_stock_value NUMBER;
+	CURSOR c_movie_cursor IS
+		SELECT MOVIE_ID, MOVIE_VALUE, MOVIE_QTY
+		FROM MM_MOVIE;
+BEGIN
+	FOR r_movie_record IN c_movie_cursor LOOP
+		v_total_stock_value := r_movie_record.MOVIE_VALUE * r_movie_record.MOVIE_QTY;
+    		IF v_total_stock_value >= 75 THEN
+    			UPDATE MM_MOVIE
+    			SET STK_FLAG = '*'
+    			WHERE MOVIE_ID = r_movie_record.MOVIE_ID;
+    		ELSE
+    			UPDATE MM_MOVIE
+    			SET STK_FLAG = NULL
+    			WHERE MOVIE_ID = r_movie_record.MOVIE_ID;
+    		END IF;
+	END LOOP;
+END;
+
+
+
+
+
+--QUESTION 3
+
+-- for procedure movie_rent_sp
+CREATE OR REPLACE PROCEDURE MOVIE_RENT_SP
+    	(p_Member_ID IN  NUMBER, p_Movie_ID IN NUMBER, p_Payment_Method IN NUMBER)
+	IS
+
+BEGIN
+
+    	INSERT INTO MM_RENTAL (RENTAL_ID, MEMBER_ID, MOVIE_ID, PAYMENT_METHODS_ID)
+    	VALUES (MM_RENTAL_SEQ.NEXTVAL, p_Member_ID, p_Movie_ID, p_Payment_Method);
+
+    	UPDATE MM_MOVIE 
+    	SET MOVIE_QTY = MOVIE_QTY - 1 
+    	WHERE MOVIE_ID = p_Movie_ID;
+
+	COMMIT;
+
+END MOVIE_RENT_SP;
+
+-- test movie rent sp procedure
+BEGIN
+	MOVIE_RENT_SP (13, 12, 4);
+END;
+
+-- verify details were captured
+SELECT * FROM MM_RENTAL;
+
+--for procedure movie_return_sp
+CREATE OR REPLACE PROCEDURE MOVIE_RETURN_SP(
+    	p_Member_ID IN NUMBER,
+    	p_Movie_ID IN NUMBER
+	) 
+    	IS
+	v_rental_id NUMBER;
+
+BEGIN
+    --identify the rental id 
+	SELECT RENTAL_ID
+    	INTO v_rental_id
+    	FROM MM_RENTAL
+    	WHERE MEMBER_ID = p_Member_ID AND MOVIE_ID = p_Movie_ID AND CHECKIN_DATE IS NULL
+    	FETCH FIRST ROW ONLY;
+
+    -- Update the CHECKIN_DATE in the MM_RENTAL table
+    	UPDATE MM_RENTAL
+    	SET CHECKIN_DATE = SYSDATE
+    	WHERE RENTAL_ID = v_rental_id;
+
+    -- Update movie inventory in MM_MOVIE
+    	UPDATE MM_MOVIE
+    	SET MOVIE_QTY = MOVIE_QTY + 1
+    	WHERE MOVIE_ID = p_movie_id;
+
+    	COMMIT; 
+
+END MOVIE_RETURN_SP;
+
+
+--test movie return sp
+BEGIN
+	MOVIE_RETURN_SP (13,12);
+END;
+
+
+
+
+
+--QUESTION 4
+
+-- Create the function to accept the a movie id as input
+CREATE OR REPLACE FUNCTION get_movie_information (a_movie_ID NUMBER)
+    	RETURN VARCHAR2
+    	IS
+ --declare relevant variables
+    	v_a_movie_title MM_MOVIE.MOVIE_TITLE%TYPE;
+	v_available_quantity MM_MOVIE.MOVIE_QTY%TYPE;
+	v_display_message VARCHAR2(200);
+
+BEGIN
+    --collect the relevant data from mm movie
+    	SELECT MOVIE_TITLE, MOVIE_QTY
+    	INTO v_a_movie_title, v_available_quantity
+    	FROM MM_MOVIE
+    	WHERE MOVIE_ID = a_movie_ID;
+
+--if statement to check if the movie is available or unavailable
+
+	IF v_available_quantity > 0 THEN
+        	v_display_message := v_a_movie_title || ' is Available: ' || v_available_quantity || ' on the shelf.';
+    	ELSE
+        	v_display_message := v_a_movie_title || ' is Unavailable: ' || v_available_quantity || ' on the shelf.';
+	END IF;
+
+-- Return display message for the function
+	RETURN v_display_message;
+    
+END get_movie_information;
+
+
+
+
+
+
+--QUESTION 5
+
+--PACKAGE SPECIFICATION
+
+CREATE OR REPLACE PACKAGE MM_RENTALS_PKG AS
+
+    PROCEDURE MOVIE_RENT_SP(p_Member_ID IN NUMBER, p_Movie_ID IN NUMBER, p_Payment_Method IN NUMBER);
+    
+    
+    PROCEDURE MOVIE_RETURN_SP(p_Member_ID IN NUMBER, p_Movie_ID IN NUMBER);
+    
+    
+    FUNCTION get_movie_information(a_movie_ID NUMBER) RETURN VARCHAR2;
+
+END MM_RENTALS_PKG;
+
+
+
+
+--PACKAGE BODY
+
+CREATE OR REPLACE PACKAGE BODY MM_RENTALS_PKG AS
+
+    
+    PROCEDURE MOVIE_RENT_SP(p_Member_ID IN NUMBER, p_Movie_ID IN NUMBER, p_Payment_Method IN NUMBER) IS
+    BEGIN
+
+        INSERT INTO MM_RENTAL (RENTAL_ID, MEMBER_ID, MOVIE_ID, PAYMENT_METHODS_ID)
+        VALUES (MM_RENTAL_SEQ.NEXTVAL, p_Member_ID, p_Movie_ID, p_Payment_Method);
+
+        UPDATE MM_MOVIE 
+        SET MOVIE_QTY = MOVIE_QTY - 1 
+        WHERE MOVIE_ID = p_Movie_ID;
+
+        COMMIT;
+
+    END MOVIE_RENT_SP;
+
+    
+    PROCEDURE MOVIE_RETURN_SP(p_Member_ID IN NUMBER, p_Movie_ID IN NUMBER) IS
+        v_rental_id NUMBER;
+
+    BEGIN
+        SELECT RENTAL_ID
+        INTO v_rental_id
+        FROM MM_RENTAL
+        WHERE MEMBER_ID = p_Member_ID AND MOVIE_ID = p_Movie_ID AND CHECKIN_DATE IS NULL
+        FETCH FIRST ROW ONLY;
+
+        UPDATE MM_RENTAL
+        SET CHECKIN_DATE = SYSDATE
+        WHERE RENTAL_ID = v_rental_id;
+
+        UPDATE MM_MOVIE
+        SET MOVIE_QTY = MOVIE_QTY + 1
+        WHERE MOVIE_ID = p_Movie_ID;
+
+        COMMIT;
+
+    END MOVIE_RETURN_SP;
+
+    
+    FUNCTION get_movie_information(a_movie_ID NUMBER) RETURN VARCHAR2 IS
+        v_a_movie_title MM_MOVIE.MOVIE_TITLE%TYPE;
+        v_available_quantity MM_MOVIE.MOVIE_QTY%TYPE;
+        v_display_message VARCHAR2(200);
+
+    BEGIN
+
+        SELECT MOVIE_TITLE, MOVIE_QTY
+        INTO v_a_movie_title, v_available_quantity
+        FROM MM_MOVIE
+        WHERE MOVIE_ID = a_movie_ID;
+
+        IF v_available_quantity > 0 THEN
+            v_display_message := v_a_movie_title || ' is Available: ' || v_available_quantity || ' on the shelf.';
+        ELSE
+            v_display_message := v_a_movie_title || ' is Unavailable: ' || v_available_quantity || ' on the shelf.';
+        END IF;
+
+        RETURN v_display_message;
+
+    END get_movie_information;
+
+END MM_RENTALS_PKG;
+
